@@ -1,4 +1,4 @@
-"""Shared intraday model for eight TSX-listed Canadian depositary receipts."""
+"""Model A: X1-X11 baseline, X12 high-distance comparison and X13 news review."""
 
 import argparse
 import csv
@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 
 import numpy as np
+
+from news_review import historical_example, review_news
 
 WIDE = ["NVDA", "AMD", "TSLA", "AAPL", "MSFT", "GOOG", "AMZN", "ORAC"]
 START = "2026-10-01"
@@ -176,19 +178,13 @@ def predict(bars, asof, notes):
             "brier": ((walk[:, :, 2:] - touches) ** 2).mean(axis=(0, 1)),
             "upper": now[:, 0] + np.quantile(residuals, 0.9, axis=0),
         }
-    if any(
-        date.fromisoformat(r["date"]) > date.fromisoformat(asof)
-        or not set(r["tickers"]).issubset(WIDE)
-        or not all(r[q] for q in ("source", "fact", "interpretation"))
-        for r in notes
-    ):
-        raise ValueError("Invalid news coverage or date")
+    reviewed = review_news(asof, notes, WIDE)
     out.update(
         asof=asof,
         training_days=len(mat),
         walk_days=len(mat) - 15,
         distance=t[:, 11],
-        news={s: [e for e in notes if s in e["tickers"]] or None for s in WIDE},
+        news=reviewed,
     )
     return out
 
@@ -206,7 +202,9 @@ def levels(result, opens=None):
             "X12_distance": result["distance"][i],
             "X12_high_return": result[12]["now"][i, 0],
             "X12_low_return": result[12]["now"][i, 1],
-            "X13": result["news"][s],
+            "X12_upper_return": result[12]["upper"][i],
+            "X13": result["news"][s]["events"] or None,
+            "X13_flag": result["news"][s]["flag"],
             "X13_weight": None,
         }
         if opens is not None:
@@ -218,6 +216,7 @@ def levels(result, opens=None):
                 expected_high=o * (1 + base[i, 0]),
                 expected_low=o * (1 + base[i, 1]),
                 upper_scenario=o * (1 + r["upper_return"]),
+                X12_upper_scenario=o * (1 + r["X12_upper_return"]),
                 X12_high=o * (1 + r["X12_high_return"]),
                 X12_low=o * (1 + r["X12_low_return"]),
             )
@@ -260,7 +259,13 @@ def predict_close(history, today, n=11):
 
 def run(history=SAMPLE, cutoff="2026-12-24", opens=None, news=None):
     bars = read_history(history, cutoff)
-    result = predict(bars, cutoff, news or [])
+    if (
+        news is None
+        and cutoff == "2026-12-24"
+        and Path(history).resolve() == SAMPLE.resolve()
+    ):
+        news = historical_example()
+    result = predict(bars, cutoff, news)
     panel = build(bars)
     days = sorted(d for d in panel if "2026-09-10" <= d <= cutoff)
     matrix = np.array([panel[d] for d in days])
@@ -268,24 +273,21 @@ def run(history=SAMPLE, cutoff="2026-12-24", opens=None, news=None):
     close = predict_close(matrix, today)
     alternative = predict_close(matrix, today, 12)
     net = (1 + close) * (1 - SELL_COST) - 1
+    extra_net = (1 + alternative) * (1 - SELL_COST) - 1
     rows = levels(result, opens)
     for row in rows:
         i = WIDE.index(row["ticker"])
         row.update(
-            close_return=close[i], net_return=net[i], X12_close_return=alternative[i]
+            close_return=close[i],
+            net_return=net[i],
+            X12_close_return=alternative[i],
+            X12_net_return=extra_net[i],
         )
         if opens is not None:
+            row["X12_close"] = row["open"] * (1 + alternative[i])
             row["expected_close"] = row["open"] * (1 + close[i])
     rows.sort(key=lambda row: row["net_return"], reverse=True)
 
-    # The first 15 trading days are the initial fit. All eight tickers move together in time.
-    walk = np.array(
-        [predict_close(matrix[:j], matrix[j]) for j in range(15, len(days))]
-    )
-    actual = matrix[15:, :, 12]
-    selected = np.argmax(walk, axis=1)
-    trade = (1 + walk.max(axis=1)) * (1 - SELL_COST) > 1
-    realized = (1 + actual[np.arange(len(walk)), selected][trade]) * (1 - SELL_COST) - 1
     return {
         "as_of": cutoff,
         "training_days": len(days),
@@ -293,18 +295,38 @@ def run(history=SAMPLE, cutoff="2026-12-24", opens=None, news=None):
         "sell_cost": SELL_COST,
         "simulated_pick": rows[0]["ticker"] if max(net) > 0 else "CASH",
         "forecasts": rows,
-        "backtest": {
-            "first_day": days[15],
-            "days": len(walk),
-            "predictions": actual.size,
-            "close_mae_pp": 100 * abs(walk - actual).mean(),
-            "zero_mae_pp": 100 * abs(actual).mean(),
-            "high_mae_pp": result[11]["high_mae"],
-            "direction_correct": int((walk * actual > 0).sum()),
-            "trades": int(trade.sum()),
-            "profitable": int((realized > 0).sum()),
-            "pnl_cad_fixed_1000": 1000 * realized.sum(),
-        },
+        "backtest": backtest(matrix, days, result, 11),
+        "X12_backtest": backtest(matrix, days, result, 12),
+        "X12_simulated_pick": WIDE[int(extra_net.argmax())]
+        if max(extra_net) > 0
+        else "CASH",
+        "X13_review": {key: value for key, value in news.items() if key != "events"}
+        if isinstance(news, dict)
+        else None,
+    }
+
+
+def backtest(matrix, days, result, n):
+    # The first 15 trading days are the initial fit. All eight tickers move together in time.
+    walk = np.array(
+        [predict_close(matrix[:j], matrix[j], n) for j in range(15, len(days))]
+    )
+    actual = matrix[15:, :, 12]
+    selected = np.argmax(walk, axis=1)
+    trade = (1 + walk.max(axis=1)) * (1 - SELL_COST) > 1
+    realized = (1 + actual[np.arange(len(walk)), selected][trade]) * (1 - SELL_COST) - 1
+    return {
+        "first_day": days[15],
+        "days": len(walk),
+        "predictions": actual.size,
+        "close_mae_pp": 100 * abs(walk - actual).mean(),
+        "zero_mae_pp": 100 * abs(actual).mean(),
+        "high_mae_pp": result[n]["high_mae"],
+        "touch_brier": dict(zip(map(str, LEVELS), result[n]["brier"])),
+        "direction_correct": int((walk * actual > 0).sum()),
+        "trades": int(trade.sum()),
+        "profitable": int((realized > 0).sum()),
+        "pnl_cad_fixed_1000": 1000 * realized.sum(),
     }
 
 
@@ -320,7 +342,9 @@ def main():
         help="Optional JSON map of ticker to next session opening price",
     )
     parser.add_argument(
-        "--news", type=Path, help="Optional qualitative annotations in JSON format"
+        "--news",
+        type=Path,
+        help="X13 pre-trade review JSON, see data/news_2026-12-29.json",
     )
     parser.add_argument(
         "--json", action="store_true", help="Print all fields including X12 and P90"
@@ -337,6 +361,7 @@ def main():
     print(
         f"Data through {args.asof} | Next session | Simulated pick: {result['simulated_pick']}"
     )
+    print("X1-X11 | Original baseline")
     print(
         "Ticker     Close       Net      High       Low   P(+0.5%)    P(+1%)    P(+2%)"
     )
@@ -355,13 +380,80 @@ def main():
             )
             + "".join(f"{targets[str(k)]['probability']:10.1%}" for k in LEVELS)
         )
-    stats = result["backtest"]
     print(
-        f"Walk-forward: {stats['days']} days | Close MAE: {stats['close_mae_pp']:.3f} pp | Zero baseline: {stats['zero_mae_pp']:.3f} pp"
+        "\nX12 | Distance to 20-session high | Simulated pick:",
+        result["X12_simulated_pick"],
     )
     print(
-        f"Simulated trades: {stats['trades']} | Profitable: {stats['profitable']} | P&L: CAD {stats['pnl_cad_fixed_1000']:.2f}"
+        "Ticker   Distance      High       P90       Low     Close       Net   P(+0.5%)    P(+1%)    P(+2%)"
     )
+    for row in sorted(result["forecasts"], key=lambda v: -v["X12_high_return"]):
+        print(
+            f"{row['ticker']:6}"
+            + "".join(
+                f"{row['X12_' + k]:+10.3%}"
+                for k in (
+                    "distance",
+                    "high_return",
+                    "upper_return",
+                    "low_return",
+                    "close_return",
+                    "net_return",
+                )
+            )
+            + "".join(
+                f"{row['targets'][str(k)]['X12_probability']:10.1%}" for k in LEVELS
+            )
+        )
+    print("\nX13 | Manual news review | Weight undecided")
+    meta = result["X13_review"]
+    if meta:
+        print(
+            "Session",
+            meta["session"],
+            "| Reviewed through",
+            meta["reviewed_through_et"],
+            "ET",
+        )
+        if meta.get("context"):
+            print(meta["context"])
+    for row in result["forecasts"]:
+        print(
+            row["ticker"],
+            {
+                1: "1 material update",
+                0: "0 checked, no new material event",
+                None: "NA unverified",
+            }[row["X13_flag"]],
+        )
+        for event in row["X13"] or []:
+            for key in (
+                "published_et",
+                "time_basis",
+                "scope",
+                "fact",
+                "interpretation",
+                "importance",
+                "direction",
+                "surprise",
+                "priced_in",
+                "risks",
+                "question",
+                "discussion",
+                "source",
+                "original_source",
+            ):
+                if event.get(key):
+                    print(f"  {key}: {event[key]}")
+    for key, label in [("backtest", "X1-X11"), ("X12_backtest", "X1-X12")]:
+        stats = result[key]
+        print(f"\n{label} | High MAE: {stats['high_mae_pp']:.3f} pp")
+        print(
+            f"Walk-forward: {stats['days']} days | Close MAE: {stats['close_mae_pp']:.3f} pp | Zero baseline: {stats['zero_mae_pp']:.3f} pp"
+        )
+        print(
+            f"Simulated trades: {stats['trades']} | Profitable: {stats['profitable']} | P&L: CAD {stats['pnl_cad_fixed_1000']:.2f}"
+        )
 
 
 if __name__ == "__main__":

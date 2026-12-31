@@ -1,0 +1,28 @@
+{
+  "price_date": "2026-12-24",
+  "close_et": "13:00",
+  "reviewed_through_et": "2026-12-25T17:00",
+  "session": "2026-12-29",
+  "checked": ["NVDA", "AMD"],
+  "context": "Retrospective example. Only the semiconductor policy update was reviewed. This is not a complete review through the opening bell.",
+  "events": [
+    {
+      "event_id": "china-commerce-ministry-ai-chip-response",
+      "published_et": "2026-12-24T23:22",
+      "time_basis": "Timestamp of the Reuters update carried by Fidelity. The precise first release time of the ministry statement is unknown.",
+      "source": "https://www.fidelity.com/news/article/technology/202612242322RTRSNEWSCOMBINED_L6N47Z0N0_1",
+      "original_source": "https://www.reuters.com/world/trump-sign-chip-export-controls-into-law-soon-nbc-news-reports-2026-12-24/",
+      "tickers": ["NVDA", "AMD"],
+      "scope": "industry",
+      "fact": "China's commerce ministry warned of a response if the proposed US AI chip export restrictions became law.",
+      "interpretation": "Potential export disruption for chip suppliers. Nvidia was named in coverage. AMD exposure is inferred from its industry.",
+      "direction": "bearish risk",
+      "importance": "high",
+      "surprise": "A ministry response added detail to policy risks already in the news.",
+      "priced_in": "Unknown. Earlier warnings preceded the TSX close.",
+      "risks": "The warning was conditional. No company-specific loss was quantified.",
+      "question": "Does this change expected shipments, or mostly repeat the policy risk already known?",
+      "discussion": []
+    }
+  ]
+}

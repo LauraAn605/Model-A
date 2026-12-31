@@ -49,7 +49,9 @@ class TestModelA(unittest.TestCase):
             path.write_text(
                 model.SAMPLE.read_text() + "2026-12-29,NVDA,1,1000,1,950,1\n"
             )
-            self.assertEqual(model.run(path), self.result)
+            self.assertEqual(
+                model.run(path, news=model.historical_example()), self.result
+            )
 
     def test_cent_rounding(self):
         self.assertAlmostEqual(12.38 * (1 + model.threshold(12.38, 1.0)), 12.51)
@@ -57,3 +59,79 @@ class TestModelA(unittest.TestCase):
     def test_incomplete_session_rejected(self):
         with self.assertRaises(ValueError):
             model.run(cutoff="2026-12-25")
+
+    def test_x12_window_and_forecasts(self):
+        bars = model.read_history(model.SAMPLE, "2026-12-24")
+        for ticker, row in self.rows.items():
+            last = bars[ticker][-20:]
+            self.assertAlmostEqual(
+                row["X12_distance"], max(b[2] for b in last) / last[-1][4] - 1
+            )
+        nvda = self.rows["NVDA"]
+        self.assertAlmostEqual(nvda["X12_high_return"], 0.0160640362)
+        self.assertNotEqual(nvda["X12_close_return"], nvda["close_return"])
+        self.assertNotEqual(
+            nvda["targets"]["1.0"]["X12_probability"],
+            nvda["targets"]["1.0"]["probability"],
+        )
+        self.assertAlmostEqual(
+            self.result["X12_backtest"]["pnl_cad_fixed_1000"], -151.76211739
+        )
+        self.assertEqual(self.result["X12_backtest"]["predictions"], 480)
+
+    def test_x13_material_checked_and_unknown(self):
+        review = model.historical_example()
+        review["checked"].append("GOOG")
+        review["events"] *= 2
+        news = model.review_news("2026-12-24", review, model.WIDE)
+        self.assertEqual(news["NVDA"]["flag"], 1)
+        self.assertEqual(len(news["AMD"]["events"]), 1)
+        self.assertEqual(news["GOOG"]["flag"], 0)
+        self.assertIsNone(news["TSLA"]["flag"])
+
+    def test_x13_pretrade_cutoff(self):
+        for timestamp in ["2026-12-24T13:00", "2026-12-25T17:01", "2026-12-29T09:31"]:
+            review = model.historical_example()
+            review["events"][0]["published_et"] = timestamp
+            with self.assertRaises(ValueError):
+                model.review_news("2026-12-24", review, model.WIDE)
+        review = model.historical_example()
+        review["reviewed_through_et"] = "2026-12-29T09:30"
+        with self.assertRaises(ValueError):
+            model.review_news("2026-12-24", review, model.WIDE)
+
+    def test_x13_no_assumed_weight(self):
+        empty = model.run(news=[])
+        self.assertIsNone(self.rows["AMD"]["X13_weight"])
+        self.assertEqual(self.rows["AMD"]["X13_flag"], 1)
+        self.assertEqual(empty["X12_backtest"], self.result["X12_backtest"])
+        for row in empty["forecasts"]:
+            self.assertIsNone(row["X13_flag"])
+            original = self.rows[row["ticker"]]
+            for key in (
+                "close_return",
+                "X12_close_return",
+                "targets",
+                "X12_upper_return",
+            ):
+                self.assertEqual(row[key], original[key])
+
+    def test_default_report(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        output = io.StringIO()
+        with patch("sys.argv", ["model_a.py"]), contextlib.redirect_stdout(output):
+            model.main()
+        for label in [
+            "X1-X11",
+            "X12 |",
+            "X13 |",
+            "NVDA 1 material update",
+            "TSLA NA",
+            "priced_in",
+            "question",
+            "X1-X12",
+        ]:
+            self.assertIn(label, output.getvalue())
