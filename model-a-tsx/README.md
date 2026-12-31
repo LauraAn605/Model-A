@@ -66,7 +66,7 @@ These comparisons use the same 60 sessions for each eligible pair. They guide se
 
 ## Test the selling opportunity
 
-Each morning the paper simulation selects the eligible watchlist name with the highest estimated probability of reaching +1%. It assumes a C$1,000 entry at the opening price. Compare three separate sell limits rounded up to a cent. If the daily high reaches a limit, assume a fill at that limit. Otherwise exit at the close. The control holds the same stock until closing. Each day uses fresh fixed capital and one trade per strategy, with no cash filter.
+Each morning the paper simulation selects the eligible watchlist name with the highest estimated probability of reaching +1%. It assumes a C$1,000 entry at the opening price. Compare three separate sell limits rounded up to a cent. If the daily high reaches a limit, assume a fill at that limit. Otherwise exit at the close. The control holds the same stock until closing. The daily benchmark uses fresh fixed capital and one trade per strategy. The next section tests skipping trades.
 
 | Cumulative simulated P&L, Oct 5–Dec 30, 2026 | +0.5% exit | +1% exit | +2% exit | Close only |
 | --- | ---: | ---: | ---: | ---: |
@@ -74,6 +74,32 @@ Each morning the paper simulation selects the eligible watchlist name with the h
 | X1–X12 | −C$302.95 | −C$361.23 | −C$163.27 | −C$239.66 |
 
 All four rules lost money in both runs. A few large losses on days that miss a target can outweigh many small gains. These 60-session simulations assume a 0.10% cost on sale proceeds and ignore spreads, slippage, taxes and order queues. Daily bars do not show the time of the high. The program places no real orders.
+
+## When should the simulation stay in cash?
+
+The +1% strategy now produces a **trade or CASH** decision alongside the original daily comparison. Keep the same highest-probability candidate. Skip the day if either check fails, without switching to a runner-up.
+
+1. **Expected net return must be positive.** Let p be the estimated probability of reaching +1%. Fit a ridge regression only on prior sessions that missed the rounded target to estimate their conditional close return m. Estimate net return as `(1 + p × 0.01 + (1 − p) × m) × 0.999 − 1`. When no misses are available, stay in cash. The estimate uses a nominal 1% gain before the open. The replay rounds the actual target up to a cent.
+2. **Probability of a 2% drop must be at most 25%.** A separate logistic regression estimates whether the low will reach 98% of the open or below. The 25% ceiling is an experimental assumption. Both risk fits use the same shared or individual training pool selected for the upside probability. X13 remains a manual review.
+
+A stock can hit both levels on the same day. The downside estimate covers the whole session, including any drop after a possible sale. It is a pre-entry check, not a stop-loss. The daily data cannot establish which level came first.
+
+### Walk-forward comparison, Oct 5 to Dec 30, 2026
+
+Each cell shows **trades / cumulative net CAD** on the same 60 sessions at C$1,000 per trade. Cash earns zero. All decisions use prior sessions only. This period was already examined during development, so treat these results as exploratory.
+
+| Rule | X1–X11 | X1–X12 |
+| --- | ---: | ---: |
+| Trade daily, +1% exit | 60 / −244.64 | 60 / −361.23 |
+| Positive expected net only | 20 / −5.02 | 19 / −93.77 |
+| Downside ceiling only | 1 / −17.80 | 3 / −51.72 |
+| Both checks | 1 / −17.80 | 3 / −51.72 |
+| Random days, same trade count as both checks (expected total) | 1 / −4.08 | 3 / −18.06 |
+| Always cash | 0 / 0.00 | 0 / 0.00 |
+
+The downside ceiling determined every decision in this sample. With X12, both checks skipped 37 winners and 20 losers. Maximum peak-to-trough loss fell from C$390.15 to C$60.92, but the three selected trades lost more than the average three randomly chosen days. The random comparison equals mean daily baseline P&L times the number of accepted trades. There is too little evidence to claim better timing.
+
+In JSON, inspect `paper → X1-X12 → risk_filter` for the next decision, both single-rule checks, downside Brier scores, drawdowns and the daily ledger. The console labels P(-2%) and Net(+1%) show the estimated chance of a 2% decline and expected net return under the +1% exit policy. The original daily simulation remains available as a control.
 
 ## Run locally
 

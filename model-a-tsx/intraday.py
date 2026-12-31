@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from downside import DROP, assess, decision, risk_fit, summarize
 from model_a import LEVELS, SELL_COST, build, score, threshold
 from news_review import review_news
 
@@ -146,6 +147,7 @@ def run(path=DATA, cutoff="2026-12-30", news=None, opens=None):
     for n in (11, 12):
         histories = {s: {"shared": [], "individual": []} for s in data}
         trades = []
+        ledger = []
         key = f"X1-X{n}"
         for day in days + ["next"]:
             panel = {
@@ -155,6 +157,10 @@ def run(path=DATA, cutoff="2026-12-30", news=None, opens=None):
             valid = [s for s in data if day in data[s] and len(panel[s])]
             pool = np.vstack([a for a in panel.values() if len(a)])
             shared, formula = fit(pool, np.array([data[s][day][:12] for s in valid]), n)
+            shared_risk = risk_fit(
+                pool, np.array([data[s][day][:12] for s in valid]), n
+            )
+            risks = {}
             active = screen(bars, day)[0] if day != "next" else watch
             choices = []
             if day == "next":
@@ -168,6 +174,13 @@ def run(path=DATA, cutoff="2026-12-30", news=None, opens=None):
                 selected = predictions[mode]
                 if s in active:
                     choices.append((float(selected[3]), s))
+                    # Use the same fit as the upside probability. Never inspect today's labels.
+                    down, miss = (
+                        shared_risk[i]
+                        if mode == "shared"
+                        else risk_fit(panel[s], row[None, :12], n)[0]
+                    )
+                    risks[s] = assess(float(selected[3]), down, miss)
                 if day != "next":
                     if len(panel[s]) >= MIN_TRAIN:
                         hit = float(row[13] + 1e-10 >= threshold(row[15], 1))
@@ -198,6 +211,7 @@ def run(path=DATA, cutoff="2026-12-30", news=None, opens=None):
                 }
                 modes.update(touch=mode, p90=modes["high"])
                 info[key] = dict(
+                    risk=risks[s],
                     fit_by_target=modes,
                     selected=mode,
                     individual_formula=params,
@@ -222,8 +236,22 @@ def run(path=DATA, cutoff="2026-12-30", news=None, opens=None):
                     }
                     info[key]["high_price"] = o * (1 + info[key]["forecast"]["high"])
             probability, pick = max(choices)
+            plan = decision(pick, risks)
             if day != "next":
                 actual = data[pick][day]
+                realized = exit_return(actual)
+                ledger.append(
+                    {
+                        **plan,
+                        "date": day,
+                        "baseline_return": realized,
+                        "filtered_return": realized if plan["eligible"] else 0.0,
+                        "dropped": bool(actual[14] <= -DROP + 1e-10),
+                        "prior_drop_rate": float(
+                            np.mean(panel[pick][:, 14] <= -DROP + 1e-10)
+                        ),
+                    }
+                )
                 trades.append(
                     [
                         day,
@@ -235,6 +263,7 @@ def run(path=DATA, cutoff="2026-12-30", news=None, opens=None):
                 )
         report["paper"][key] = {
             "next_highest_probability": pick,
+            "risk_filter": {**summarize(ledger), "next": plan},
             "days": len(trades),
             "net_per_1000_cad": {
                 label: round(sum(t[j] for t in trades) * 1000, 2)
@@ -268,17 +297,38 @@ def main():
             "| Simulated net CAD on fixed 1,000 per day:",
             paper["net_per_1000_cad"],
         )
+        risk = paper["risk_filter"]
+        plan = risk["next"]
         print(
-            "Ticker High/Touch   Rows     High     P90      Low   P(+0.5%)   P(+1%)   P(+2%)   Close"
+            "Paper +1% decision:",
+            plan["action"],
+            "| Candidate:",
+            plan["candidate"],
+            "| Reasons:",
+            ", ".join(plan["skip_reasons"]) or "passes both checks",
+        )
+        print(
+            "Filtered +1%:",
+            risk["trades"],
+            "trades,",
+            risk["cash_days"],
+            "cash days |",
+            risk["filtered"],
+        )
+        print(
+            "Ticker High/Touch   Rows     High     P90      Low   P(+0.5%)   P(+1%)   P(+2%)   Close   P(-2%)  Net(+1%)"
         )
         for s, v in result["forecasts"].items():
             choice = "/".join(v[key]["fit_by_target"][k][:3] for k in ("high", "touch"))
             p = v[key]["forecast"]
+            risk_row = v[key]["risk"]
+            net = risk_row["expected_net"]
+            ev = "NA" if net is None else f"{net:.2%}"
             upper = "NA" if p["p90"] is None else f"{p['p90']:.2%}"
             print(
                 f"{s:6} {choice:11} {v['training_rows']:4} {p['high']:8.2%} {upper:>7} {p['low']:8.2%} "
                 + "".join(f"{val:9.1%}" for val in p["touch"].values())
-                + f" {p['close']:8.2%}"
+                + f" {p['close']:8.2%} {risk_row['p_drop_2']:8.1%} {ev:>9}"
             )
     print("X12 distance | X13 manual review (weight undecided)")
     for s, v in result["forecasts"].items():

@@ -54,3 +54,38 @@ class IntradayTests(unittest.TestCase):
             self.r["forecasts"]["NVDA"]["X1-X12"]["fit_by_target"]["touch"], "shared"
         )
         self.assertEqual(self.r["paper"]["X1-X12"]["net_per_1000_cad"]["1%"], -361.23)
+
+    def test_risk_gate(self):
+        self.assertTrue(m.assess(0.8, 0.25, -0.01)["eligible"])
+        self.assertFalse(m.assess(0.8, 0.251, -0.01)["eligible"])
+        self.assertFalse(m.assess(0.8, 0.01, -0.05)["eligible"])
+        self.assertFalse(m.assess(0.8, 0.01, None)["eligible"])
+        self.assertFalse(m.assess(0.5, 0.01, -0.009)["eligible"])
+
+    def test_risk_accounting(self):
+        for key, expected in [("X1-X11", 1), ("X1-X12", 3)]:
+            paper = self.r["paper"][key]
+            r = paper["risk_filter"]
+            self.assertEqual(r["baseline"]["net_cad"], paper["net_per_1000_cad"]["1%"])
+            self.assertEqual(r["trades"], expected)
+            self.assertEqual(r["trades"] + r["cash_days"], 60)
+            self.assertEqual(r["next"]["action"], "CASH")
+            for day, t in zip(r["ledger"], paper["trades"]):
+                self.assertEqual(day["candidate"], t[1])
+                self.assertEqual(
+                    day["filtered_return"], t[4] if day["eligible"] else 0.0
+                )
+
+    def test_same_day_labels_excluded(self):
+        panel = m.panels(self.b)["NVDA"]
+        train = np.array(list(panel.values())[:-2])
+        test = np.array(list(panel.values())[-2])[None, :]
+        before = m.risk_fit(train, test, 12)
+        test[:, 12:] = 123.0
+        self.assertEqual(m.risk_fit(train, test, 12), before)
+
+    def test_no_observed_misses(self):
+        train = np.zeros((30, 16))
+        train[:, 15] = 100
+        train[:, 13] = 0.02
+        self.assertIsNone(m.risk_fit(train, train[:1], 11)[0][1])
