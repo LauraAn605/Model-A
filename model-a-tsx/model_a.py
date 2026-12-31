@@ -459,7 +459,11 @@ def legacy_main():
 if __name__ == "__main__":
     import sys
 
-    if "--legacy" in sys.argv:
+    if "--profit" in sys.argv:
+        from profit import main
+
+        main()
+    elif "--legacy" in sys.argv:
         sys.argv.remove("--legacy")
         legacy_main()
     else:

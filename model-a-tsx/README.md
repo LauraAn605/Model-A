@@ -4,6 +4,31 @@ Imagine NVIDIA opens at $100, reaches $103 during the day and closes at $99. Buy
 
 The high is only known afterward. The simulation sets a target in advance and checks whether the price reached it. A printed high cannot guarantee a fill.
 
+## Can the strategy earn money after costs?
+
+Run `python model_a.py --profit` for the new daily payoff experiment. Add `--json` for every simulated trade. The original forecast and risk comparison still run with `python model_a.py`. These are retrospective experiments with no brokerage connection.
+
+The payoff model fits a shared ridge regression to **net returns realized under a specific exit rule**. Each day it trains on up to 250 preceding sessions of available CDRs using X1–X12. X13 remains a manual review. Rank the existing watchlist by predicted net return, buy the highest positive estimate at the open, or hold cash. Assume C$1,000 fractional sizing, a cent-rounded sell target, a close exit on a miss and 0.10% of sale proceeds in costs. No stop is assumed in this daily test.
+
+The +2% exit beat +1% on 2024–25 development P&L (C$59.64 versus C$27.28). The later 2026 replay used the same procedure and updated fits with earlier sessions only. We had already explored 2026 prices while building this project. The current ticker universe was chosen retrospectively and listing dates vary. This is not an independent forward test.
+
+| +2% exit | Trades | Winners | Net CAD | With another C$1 per trade |
+| --- | ---: | ---: | ---: | ---: |
+| 2024 | 174 | 93 | −96.39 | −270.39 |
+| 2025 | 33 | 22 | +156.03 | +123.03 |
+| 2026 through Dec 30 | 76 | 51 | +75.22 | −0.78 |
+| Combined | 283 | 166 | +134.86 | −148.14 |
+
+The 2026 maximum drawdown was C$176.03. The worst day lost C$94.66. The strategy earned only C$0.48 per trade on average across the full replay. [Inspect the +2% ledger](data/payoff_2pct.csv). The cost stress subtracts another 10 basis points of entry capital from each trade without changing selections. The new experiment's paper action stays **CASH** unless both development and evaluation remain profitable under stress. That safeguard was added after reviewing the results. The table shows the candidate before this safeguard. Actual spreads, queue priority and slippage are unknown.
+
+### Five-minute stop experiment
+
+Run `python timed.py`. Use the 09:30–09:55 Toronto bars, five or more observed bars and at least C$100,000 of estimated trading activity. At 10:05 test following the strongest rise or buying the largest decline (minimum move 0.5%), plus a separate regression on prior net outcomes with morning features. Test +1% and +2% limits with a roughly 1% stop. Assume whole units, one cent adverse entry and stop/close execution, 0.10% sale cost, a one-cent trade-through for a limit, gap-aware stops and stop first when both levels appear in one bar. An absent entry bar means no fill. Missing bars can conceal events.
+
+All six rules lost money from Oct 6 through Nov 30 (39 sessions). The best with at least 15 trades, momentum with a +2% exit, lost C$56.82 and made just C$4.78 in the subsequent 20 sessions. Cash beat it overall. We also explored morning market direction on the development period only. No five-minute rule was adopted.
+
+Data snapshots from Yahoo Finance chart history for the same .TO symbols through Dec 30, 2026: `data/long.csv.gz` has daily bars from as early as Dec 2021. `data/bars.csv.gz` has observed five-minute bars with positive volume in date, ticker, Toronto time, open, high, low, close, volume order. The reader excludes an anomalous AMD bar on Oct 16 at 12:10. Check data rights before sharing.
+
 ## What each input does
 
 | Input | Calculation | What it tells the model |

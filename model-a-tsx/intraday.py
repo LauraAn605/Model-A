@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import gzip
 import json
 from datetime import date
 from pathlib import Path
@@ -22,7 +23,8 @@ MIN_COMPARE = 20
 def load(path, cutoff):
     date.fromisoformat(cutoff)
     bars = {s: [] for s in CORE + CANDIDATES + ["XQQ"]}
-    with open(path, encoding="utf-8-sig") as f:
+    reader = gzip.open if Path(path).suffix == ".gz" else open
+    with reader(path, "rt", encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             s = r["ticker"]
             if s in bars and r["date"] <= cutoff:
