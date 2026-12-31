@@ -16,13 +16,13 @@ SAMPLE = Path(__file__).resolve().parent / "data" / "history.csv"
 SELL_COST = 0.001
 
 
-def prepare(bars):
+def prepare(bars, symbols=WIDE):
     dates = [x[0] for x in bars["XQQ"]]
     if len(set(dates)) != len(dates) or dates != sorted(dates):
         raise ValueError("Duplicate or unordered dates")
     market = np.array([x[4] for x in bars["XQQ"]], float)
     out = {}
-    for sym in WIDE:
+    for sym in symbols:
         if [x[0] for x in bars[sym]] != dates:
             raise ValueError("Unaligned dates " + sym)
         o, h, l, c, v = np.array([x[1:] for x in bars[sym]], float).T
@@ -77,15 +77,15 @@ def fit_predict(train, test):
     return y.mean() + t @ weights
 
 
-def build(bars):
+def build(bars, symbols=WIDE, minimum=36):
     # Reuse the original X1..11 and retain the original target ordering.
-    panel = prepare(bars)
+    panel = prepare(bars, symbols)
     dates = [row[0] for row in bars["XQQ"]]
     for d in dates:
         date.fromisoformat(d)
-    if len(dates) < 36:
-        raise ValueError("Need at least 36 sessions for a forecast or 37 for testing")
-    for j, s in enumerate(WIDE):
+    if len(dates) < minimum:
+        raise ValueError("Insufficient price history")
+    for j, s in enumerate(symbols):
         for i in range(20, len(dates)):
             window = bars[s][i - 19 : i + 1]  # through today, inclusive
             close = window[-1][4]
@@ -330,7 +330,7 @@ def backtest(matrix, days, result, n):
     }
 
 
-def main():
+def legacy_main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--history", type=Path, default=SAMPLE)
     parser.add_argument(
@@ -457,4 +457,12 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    if "--legacy" in sys.argv:
+        sys.argv.remove("--legacy")
+        legacy_main()
+    else:
+        from intraday import main
+
+        main()

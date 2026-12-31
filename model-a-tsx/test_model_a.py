@@ -123,7 +123,7 @@ class TestModelA(unittest.TestCase):
 
         output = io.StringIO()
         with patch("sys.argv", ["model_a.py"]), contextlib.redirect_stdout(output):
-            model.main()
+            model.legacy_main()
         for label in [
             "X1-X11",
             "X12 |",

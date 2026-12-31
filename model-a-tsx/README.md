@@ -1,77 +1,99 @@
-# Model A · TSX intraday forecasting with X1–X13
+# Model A · Intraday selling opportunities on the TSX
 
-A Python and NumPy research project that forecasts the next trading session for eight Canadian depositary receipts. How well can a model distinguish a stock that briefly rises 1% from one that finishes the day up 1%?
+Imagine NVIDIA opens at $100, reaches $103 during the day and closes at $99. Buying at the open and selling at $103 would earn 3% before costs, while holding until the close would lose 1%. **Could we identify that selling opportunity before the market opens?** Model A uses historical market data to estimate how high each of ten Canadian depositary receipts (CDRs) might trade during the next session and how likely it is to reach a chosen price above the open.
 
-The model estimates the high, low and close relative to the opening price. It also estimates the probability of reaching +0.5%, +1% and +2% at least once during the session. Only the close forecast drives the simulated trading decision.
+The high is only known afterward. The simulation sets a target in advance and checks whether the price reached it. A printed high cannot guarantee a fill.
 
-## What the default run shows
+## What each input does
 
-| Inputs | Role | Output |
+| Input | Calculation | What it tells the model |
 | --- | --- | --- |
-| X1–X11 | Original shared regression | Baseline intraday forecasts and simulated pick |
-| X12 | Distance to the highest traded price over the last 20 sessions | Separate fit with X1–X12, target probabilities, P90, simulated pick and walk-forward comparison |
-| X13 | Company and industry news review | Per-ticker flag, sources, interpretation, risks and open questions. Weight undecided. |
+| X1 | Latest one-day close return | How sharply the stock just moved |
+| X2 | Three-day close return | Short-term momentum |
+| X3 | Five-day stock return minus five-day XQQ return | Whether the stock outperformed the benchmark |
+| X4 | Twenty-day close return | The longer trend over roughly one month |
+| X5 | One-day XQQ return | The latest broad market move |
+| X6 | Five-day XQQ return | The recent direction of the benchmark |
+| X7 | Standard deviation of 20 daily returns | How widely returns have varied |
+| X8 | Latest volume divided by its 20-day mean | Whether trading activity was unusual |
+| X9 | (Close − low) / (high − low), or 0.5 on a flat day | Whether the session ended near its high or low |
+| X10 | Mean of 20 open-to-close returns | Whether gains typically occur during trading hours |
+| X11 | 1 if the last three daily close returns were positive, otherwise 0 | Whether the stock is on a winning streak |
+| X12 | (Highest high in 20 sessions − latest close) / latest close | How far the stock would have to rise to revisit that high |
+| X13 | Manual company and industry news review | New information that prices may not yet reflect. Weight remains undecided. |
 
-**X12** = (highest daily high in the latest 20 trading sessions − latest close) / latest close. The window includes the cutoff day. Each historical row uses its own trailing window. Both fits run every time. The P90 scenario adds the 90th percentile of that ticker's past walk-forward high errors to its predicted high return.
+Both X1–X11 and X1–X12 run every time. X13 is shown separately for each ticker and does not change numerical estimates or rankings.
 
-**X13** records new material developments manually. A flag of 1 means a material update was recorded, 0 means the ticker was reviewed without a new material update, and NA means coverage is unverified. Repeated coverage of an event counts once per ticker. A 1 can be bullish or bearish. No weight has been assigned, so X13 appears in the review and does not change prices, probabilities or rankings.
+## Ten stocks in Canadian dollars
+
+Six fixed names, in no particular order, are Anthropic (ANTH), Oracle (ORAC), AMD (AMD), NVIDIA (NVDA), SpaceX (SPCX) and Apple (AAPL). All symbols here refer to TSX listings. Use the .TO suffix on Yahoo Finance.
+
+For each forecast, screen AMZN, AVGO, COIN, GOOG, META, MSFT, MU, PLTR and TSLA using the previous 60 completed sessions. Require median daily turnover of at least C$3 million, estimated as open times volume. Take the four with the most +1% touches, breaking ties by turnover. These are research choices. A higher historical count does not guarantee future gains.
+
+| Added CDR as of Dec 30, 2026 | Days reaching +1% from open | Median turnover |
+| --- | ---: | ---: |
+| Palantir (PLTR) | 45 / 60 | C$4.02M |
+| Micron (MU) | 43 / 60 | C$75.92M |
+| Broadcom (AVGO) | 40 / 60 | C$15.63M |
+| Tesla (TSLA) | 34 / 60 | C$25.80M |
+
+## Does a separate formula for each stock help?
+
+For each stock $s$ and outcome $k$ (high, low or closing return relative to the open), fit a separate ridge regression:
+
+$$
+\hat y_{s,k} = \beta_{0,s,k} + \sum_{j=1}^{p}\beta_{j,s,k}z_{j,s}, \qquad p\in\{11,12\}.
+$$
+
+Each input is standardized using its training mean and standard deviation, then clipped to ±3. The high is floored at zero and the low capped at zero. Three separate regularized logistic regressions estimate the probability of touching +0.5%, +1% and +2%. P90 adds the 90th percentile of past signed high errors to the high estimate and requires 20 matched errors.
+
+Compare each stock's fit against one shared fit across all 15 available CDRs. Start scoring after 30 stock-specific training rows. Use the shared fit until at least 20 matched forecasts are available. Then choose the lower mean absolute error separately for high, low and close. Choose one probability model for all three levels using the lower +1% Brier score (mean squared probability error). Ties favor the shared fit. Each replay day uses only prior results in the replay window.
+
+| X1–X12 on Dec 30 | High fit | Touch fit | Shared / individual high error (pp) | Shared / individual +1% Brier |
+| --- | --- | --- | ---: | ---: |
+| ANTH | shared | shared | Insufficient history | Insufficient history |
+| ORAC | shared | shared | 1.6122 / 1.6498 | 0.2347 / 0.2472 |
+| AMD | shared | shared | 1.7662 / 1.8213 | 0.2029 / 0.2154 |
+| NVDA | individual | shared | 1.3065 / 1.2307 | 0.2385 / 0.2535 |
+| SPCX | shared | individual | 1.4520 / 1.6324 | 0.2120 / 0.2021 |
+| AAPL | individual | individual | 0.8014 / 0.6339 | 0.2515 / 0.2149 |
+| PLTR | shared | individual | 1.3330 / 1.3638 | 0.2146 / 0.1929 |
+| MU | shared | shared | 1.7292 / 1.8094 | 0.2038 / 0.2041 |
+| AVGO | shared | shared | 1.1827 / 1.2053 | 0.2197 / 0.2468 |
+| TSLA | shared | shared | 1.2267 / 1.2318 | 0.2429 / 0.2435 |
+
+These comparisons use the same 60 sessions for each eligible pair. They guide selection and are not an independent test of the final choices. ANTH has 28 sessions, leaving just seven labeled rows after warm-up. Its individual equation is experimental. Shared estimates for a new listing are also uncertain.
+
+## Test the selling opportunity
+
+Each morning the paper simulation selects the eligible watchlist name with the highest estimated probability of reaching +1%. It assumes a C$1,000 entry at the opening price. Compare three separate sell limits rounded up to a cent. If the daily high reaches a limit, assume a fill at that limit. Otherwise exit at the close. The control holds the same stock until closing. Each day uses fresh fixed capital and one trade per strategy, with no cash filter.
+
+| Cumulative simulated P&L, Oct 5–Dec 30, 2026 | +0.5% exit | +1% exit | +2% exit | Close only |
+| --- | ---: | ---: | ---: | ---: |
+| X1–X11 | −C$234.19 | −C$244.64 | −C$130.97 | −C$150.92 |
+| X1–X12 | −C$302.95 | −C$361.23 | −C$163.27 | −C$239.66 |
+
+All four rules lost money in both runs. A few large losses on days that miss a target can outweigh many small gains. These 60-session simulations assume a 0.10% cost on sale proceeds and ignore spreads, slippage, taxes and order queues. Daily bars do not show the time of the high. The program places no real orders.
 
 ## Run locally
 
-Use Python 3.10 or newer. From the repository folder, run the following in a terminal. On Windows, you can substitute `py` for `python`.
+From this folder with Python 3.10 or later, run the following commands. On Windows, use `py` if needed.
 
 ```sh
 python -m pip install -r requirements.txt
 python model_a.py
+python model_a.py --json > forecast.json
 python -m unittest -v
 ```
 
-The default run uses the included data through December 24, 2026 to reproduce the December 29 forecast. It works offline after NumPy is installed. To export the full forecast, including both fits, the two backtests and the X13 review, run `python model_a.py --json > forecast.json`. Returns and probabilities in JSON are fractions.
+In the console, sha means shared and ind means individual, in high/touch order. JSON includes both fits, selected forecasts, errors and paper trades. Returns are fractions. Under each ticker and feature set, `individual_formula` holds the mean, scale, intercepts and coefficient rows for high, low and close in that order. Each trade lists date, ticker, predicted +1% probability, then net returns for +0.5%, +1%, +2% and close.
 
-## Historical example
+## Data and X13
 
-The simulated decision was **CASH**. AMZN ranked first, with a predicted gross return of +0.0028% and a net return of −0.0972%. NVDA had the highest estimated probability of touching +1% at 52.8%. A touch does not guarantee execution or a positive close.
+The included [daily bars](data/universe.csv) come from [Yahoo Finance](https://finance.yahoo.com/quote/ANTH.TO/history/) for the 15 .TO symbols and XQQ.TO through Dec 30, 2026. The earliest date is Dec 31, 2025. Later listings use shorter histories. Check data rights before redistributing. Prices do not refresh automatically.
 
-| Walk-forward check, Oct 1 to Dec 24, 2026 | X1–X11 | X1–X12 |
-| --- | ---: | ---: |
-| Sessions / stock predictions | 60 / 480 | 60 / 480 |
-| Correct close direction | 226 / 480 | 228 / 480 |
-| Mean absolute high-return error | 1.1281 pp | 1.1268 pp |
-| Mean absolute close-return error | 1.8565 pp | 1.8573 pp |
-| +1% touch Brier score (lower is better) | 0.2445 | 0.2439 |
-| Error from forecasting zero close return every day | 1.8033 pp | 1.8033 pp |
-| Simulated trades / profitable trades | 31 / 14 | 29 / 13 |
-| Simulated P&L at CAD 1,000 per trade | −CAD 138.03 | −CAD 151.76 |
+Append completed, split-consistent CAD bars for all symbols to a copy of the CSV. Keep the original columns, use bare Canadian symbols, and verify the trading calendar. Use `--history updated.csv --asof YYYY-MM-DD` with the last complete session. Supply `--opens opens.json --json` with a mapping of watchlist symbols to actual opening prices for CAD levels.
 
-X12 slightly reduced the high forecast error but increased the simulated loss. These results are historical. No complete historical news panel is available to evaluate an X13 weight.
+Use `--news review.json` with a dated manual review following [this earlier example](data/news_2026-12-29.json). Include only new events after the prior close and up to the review cutoff before the next open, using Toronto time. Record affected tickers, sources, direction, importance, surprise, how much may be priced in, risks and open questions. Reuse one event ID for duplicate coverage. A 1 means a material update, 0 means reviewed without a new development, and null means unverified. No news feed or news weight is assumed.
 
-The zero-return baseline had lower error. The backtest assumes fills at the open and close, a 0.10% cost on sale proceeds and a fixed position size. It excludes spread, slippage and taxes. The program has no brokerage connection and places no orders.
-
-## Method
-
-1. Compute 11 inputs from completed sessions. These include 1-, 3- and 20-day returns, 5-day return relative to XQQ, 1- and 5-day XQQ returns, 20-day volatility, relative volume, close position in the daily range, mean intraday return and a three-day winning streak indicator.
-2. Pool all eight tickers. Fit separate ridge regressions for high, low and close returns, and regularized logistic regressions for the three touch levels. Round each target price up to the next cent before labeling touches.
-3. Start with 15 training days from September 10, 2026. For each subsequent session, refit using only earlier sessions. Keep all eight tickers for a given day together. Fit scaling parameters on the training set only.
-4. Simulate holding the highest-ranked ticker from open to close only if its expected net return is positive. Otherwise hold cash.
-
-## Prepare an X13 news review
-
-The included [example](data/news_2026-12-29.json) is a retrospective reconstruction using a [Reuters update](https://www.reuters.com/world/trump-sign-chip-export-controls-into-law-soon-nbc-news-reports-2026-12-24/). It covers NVDA and AMD only, through December 25 at 17:00 Toronto time. The other six tickers stay NA. This example runs only with the bundled price file and default cutoff. Custom histories require their own review.
-
-1. Check company announcements and industry developments. Set `price_date`, the actual `close_et` (including early closes), the target `session` and `reviewed_through_et`. Use Toronto time and the format in the example. Verify the trading calendar manually.
-2. List only reviewed symbols in `checked`. Record each material development once under a stable `event_id`. Use the first verified publication time available for the specific update, describe any uncertainty in `time_basis`, and include a link. Only events after the price close and through the review cutoff before the target open qualify.
-3. Distinguish fact from interpretation. Include company, industry or market scope, affected tickers, direction, importance, surprise, how much may be priced in, risks, a question and discussion notes. Record unknowns explicitly. There is no automatic news feed.
-4. Run `python model_a.py --news data/news_2026-12-29.json`. Use `--json` to export the review. The older date-only list format is still readable as context, with flags left unverified.
-
-## Data and new runs
-
-`data/history.csv` contains 123 sessions from July 2 to December 24, 2026. The forecast uses CAD prices for NVDA, AMD, TSLA, AAPL, MSFT, GOOG, AMZN and ORAC, plus XQQ as the market benchmark. Sources include [Stock Analysis](https://stockanalysis.com/quote/tsx/NVDA/history/) and [Yahoo Finance](https://finance.yahoo.com/quote/NVDA.TO/history/). Check the data providers’ terms before redistributing the snapshot.
-
-To forecast another session, append complete daily bars for all nine symbols to a copy of the CSV. Preserve the original training dates, use split-consistent CAD prices and set the cutoff to the last complete trading day. The script does not download prices or infer holidays.
-
-```sh
-python model_a.py --history data/history.csv --asof 2026-12-24
-```
-
-- CSV columns are `date,ticker,open,high,low,close,volume` with ISO dates and symbols without the .TO suffix.
-- Use `--opens opens.json --json` with a JSON object mapping all eight tickers to opening prices to convert forecasts into CAD levels.
+For the original eight-stock close-based experiment and its Dec 29 news example, run `python model_a.py --legacy`. Its historical files and tests are preserved.
